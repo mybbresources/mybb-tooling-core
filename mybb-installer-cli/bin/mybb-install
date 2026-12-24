@@ -18,6 +18,9 @@ function bootstrapJournalDigests(array $entry):array{return MyBB\Installer\Insta
 function removeBootstrapTransactionDirectories(string $target,array $relativePaths):array{return MyBB\Installer\InstallRecovery::removeBootstrapTransactionDirectories($target,$relativePaths);}
 function findUnjournaledBootstrapTransactions(string $target):array{$root=$target.'/inc/plugins/data/mybb-tooling/transactions';if(!file_exists($root)&&!is_link($root))return [];if(is_link($root)||!is_dir($root))return ['inc/plugins/data/mybb-tooling/transactions'];$paths=[];try{foreach(new FilesystemIterator($root,FilesystemIterator::SKIP_DOTS) as $item)$paths[]='inc/plugins/data/mybb-tooling/transactions/'.$item->getFilename();}catch(Throwable){$paths[]='inc/plugins/data/mybb-tooling/transactions';}return $paths;}
 function ensureInstallDirectories(string $target,string $relative,array &$journal,string $journalPath):void{if($relative==='.'||$relative==='')return;MyBB\Tooling\Manifest::validateRelativePath($relative);$cursor=$target;$built=[];foreach(explode('/',$relative) as $part){$built[]=$part;$cursor.=DIRECTORY_SEPARATOR.$part;if(is_link($cursor))throw new RuntimeException('Refusing a symlinked target directory: '.$relative);if(!is_dir($cursor)){$known=array_map('strtolower',$journal['directories']);$created=implode('/',$built);if(!in_array(strtolower($created),$known,true))$journal['directories'][]=$created;persistInstallJournal($journalPath,$journal);if(!@mkdir($cursor,0755))throw new RuntimeException('Could not create target directory: '.$relative);}$real=realpath($cursor);if($real===false||!str_starts_with($real,rtrim($target,DIRECTORY_SEPARATOR).DIRECTORY_SEPARATOR))throw new RuntimeException('Target directory resolved outside the install root: '.$relative);if(is_link($cursor))throw new RuntimeException('Refusing a symlinked target directory: '.$relative);}}
+/** Core files are staged here, then renamed, so an interrupted copy never leaves a partial planned file. */
+function installPartPath(string $target):string{return $target.DIRECTORY_SEPARATOR.'.mybb-install.part';}
+function removeInstallPart(string $target):bool{$part=installPartPath($target);return is_file($part)&&!is_link($part)&&@unlink($part);}
 function rollbackInstallJournal(string $target,string $path):array
 {
     $raw=@file_get_contents($path);
@@ -37,6 +40,7 @@ function rollbackInstallJournal(string $target,string $path):array
     $preserved=$alreadyRolledBack?($journal['rollback_preserved']??[]):[];
     $removedDirectories=[];
     if(!$alreadyRolledBack){
+        if(removeInstallPart($target))$removed[]=basename(installPartPath($target));
         foreach(array_reverse($journal['files']) as $entry){
             $relative=(string)($entry['path']??'');
             try{MyBB\Tooling\Manifest::validateRelativePath($relative);}catch(Throwable){$preserved[]=$relative?:'(invalid journal path)';continue;}
@@ -106,7 +110,7 @@ function validateResumeTarget(string $target,array $journal):void
     $known=[];foreach($journal['files'] as $entry){$path=(string)($entry['path']??'');MyBB\Tooling\Manifest::validateRelativePath($path);$known[strtolower($path)]=true;}
     if(!is_dir($target))return;
     foreach(new RecursiveIteratorIterator(new RecursiveDirectoryIterator($target,FilesystemIterator::SKIP_DOTS)) as $item){$absolute=$item->getPathname();if($item->isLink())throw new RuntimeException('Cannot resume with symlinks in the target: '.$absolute);if(!$item->isFile())continue;$relative=str_replace(DIRECTORY_SEPARATOR,'/',substr($absolute,strlen(rtrim($target,DIRECTORY_SEPARATOR))+1));
-        if(isset($known[strtolower($relative)]))continue;
+        if(isset($known[strtolower($relative)])||$absolute===installPartPath($target))continue;
         if(str_starts_with($relative,'inc/plugins/data/mybb-tooling/transactions/')){$tracked=$journal['bootstrap_transactions']??null;if($tracked===null)continue;$knownTransaction=false;foreach($tracked as $transactionPath)if(str_starts_with($relative,$transactionPath.'/')){$knownTransaction=true;break;}if($knownTransaction)continue;throw new RuntimeException('Cannot resume because the tooling state contains an unjournaled transaction artifact: '.$relative);}
         throw new RuntimeException('Cannot resume because the target contains an unjournaled file: '.$relative);
     }
@@ -218,7 +222,7 @@ try {
  if($bootstrapReady&&str_starts_with((string)$bootstrapZip,'phar://')){$bootstrapStage=sys_get_temp_dir().'/mybb-bootstrap-'.bin2hex(random_bytes(8));$coreZip=MyBB\Installer\InstallTrust::stageEmbeddedPackageArchive((string)$coreZip,$bootstrapStage,'mybb-tooling-core.zip',$coreManifest);$bootstrapZip=MyBB\Installer\InstallTrust::stageEmbeddedPackageArchive((string)$bootstrapZip,$bootstrapStage,'mybb-cli.zip',$bootstrapManifest);$repositoryZip=MyBB\Installer\InstallTrust::stageEmbeddedPackageArchive((string)$repositoryZip,$bootstrapStage,'mybbresources-repository.zip',$repositoryManifest);}
  if(!isset($opts['dry-run'])){
   if(!is_dir($target)&&!mkdir($target,0755,true))throw new RuntimeException('Could not create target');
-  if($resumeJournal!==null){$journal=$resumeJournal;}
+  if($resumeJournal!==null){$journal=$resumeJournal;removeInstallPart($target);}
   else{$journal=['schema_version'=>1,'target'=>$target,'version'=>$version,'source'=>$url,'core_sha512'=>$checksum,'core_only'=>$coreOnly,'core_package_sha256'=>$bootstrapReady?$coreManifest['package']['sha256']:null,'bootstrap_package_sha256'=>$bootstrapReady?$bootstrapManifest['package']['sha256']:null,'repository_package_sha256'=>$bootstrapReady?$repositoryManifest['package']['sha256']:null,'status'=>'applying','started_at'=>gmdate(DATE_ATOM),'files'=>[],'directories'=>[],'bootstrap_transactions'=>[]];persistInstallJournal($txn,$journal);}
   try{
    foreach(new RecursiveIteratorIterator(new RecursiveDirectoryIterator($source,FilesystemIterator::SKIP_DOTS),RecursiveIteratorIterator::SELF_FIRST) as $item){
@@ -235,10 +239,11 @@ try {
     else{if(file_exists($dest)||is_link($dest))throw new RuntimeException('Unexpected target collision: '.$rel);$index=count($journal['files']);$journal['files'][]=['path'=>$rel,'sha256'=>$expected,'status'=>'planned','component'=>'mybb_core'];persistInstallJournal($txn,$journal);}
     ensureInstallDirectories($target,dirname($rel),$journal,$txn);
     if(!is_dir(dirname($dest)))throw new RuntimeException('Could not create target parent: '.$rel);
-    $in=@fopen($item->getPathname(),'rb');$out=@fopen($dest,'xb');
+    $part=installPartPath($target);$in=@fopen($item->getPathname(),'rb');$out=@fopen($part,'xb');
     if($in===false||$out===false){if(is_resource($in))fclose($in);if(is_resource($out))fclose($out);throw new RuntimeException('Could not safely create target file: '.$rel);}
     $copiedBytes=stream_copy_to_stream($in,$out);$flushed=fflush($out);fclose($in);fclose($out);
-    if($copiedBytes===false||!$flushed||!hash_equals($expected,(string)hash_file('sha256',$dest)))throw new RuntimeException('Copy verification failed: '.$rel);
+    if($copiedBytes===false||!$flushed||!hash_equals($expected,(string)hash_file('sha256',$part)))throw new RuntimeException('Copy verification failed: '.$rel);
+    if(file_exists($dest)||is_link($dest)||!@rename($part,$dest))throw new RuntimeException('Could not safely create target file: '.$rel);
     $journal['files'][$index]['status']='applied';persistInstallJournal($txn,$journal);
    }
    $journal['status']='files_ready';persistInstallJournal($txn,$journal);
