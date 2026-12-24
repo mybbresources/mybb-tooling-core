@@ -21,8 +21,12 @@ function siteRoot(?string $path,?string $configPath=null): string {
         if($configReal===false||!is_file($configReal)||basename($configReal)!=='config.php'||basename(dirname($configReal))!=='inc')throw new RuntimeException('--config must point to a regular SITE/inc/config.php file.');
         $path=dirname(dirname($configReal));
     }
+    $explicit=$path!==null;
     if($path===null){for($p=__DIR__;$p!==dirname($p);$p=dirname($p))if(is_file($p.'/inc/config.php')&&is_file($p.'/global.php')){$path=$p;break;}$path??=getcwd();}
-    $real=realpath($path);if(!$real)throw new RuntimeException('Site path does not exist');$found=[];for($p=$real;$p!==dirname($p);$p=dirname($p))if(is_file($p.'/inc/config.php')&&is_file($p.'/global.php'))$found[]=$p;
+    $real=realpath($path);if(!$real)throw new RuntimeException('Site path does not exist');
+    // A path or config that names a root is explicit, even when that site is nested inside another one.
+    if($explicit&&is_file($real.'/inc/config.php')&&is_file($real.'/global.php'))return $real;
+    $found=[];for($p=$real;$p!==dirname($p);$p=dirname($p))if(is_file($p.'/inc/config.php')&&is_file($p.'/global.php'))$found[]=$p;
     if(count($found)!==1)throw new RuntimeException(count($found)?'Multiple MyBB roots found; supply --path or --config':'No MyBB root found; use --path or --config');return $found[0];
 }
 function pluginIdentity(string $root,string $state,string $identifier): array {

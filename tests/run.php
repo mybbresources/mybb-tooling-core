@@ -122,6 +122,12 @@ test('CLI resolves an explicit MyBB config path without executing the config fil
  [$code,$stdout,$stderr]=$run([PHP_BINARY,$entry,'core','status','--config='.$root.'/inc/config.php','--format=table']);eq($code,0);eq($stderr,'');if(!str_starts_with($stdout,'+')||!str_contains($stdout,'| Field ')||!str_contains($stdout,'| status '))throw new RuntimeException('CLI --format=table did not render a structured table.');
  [$code,$stdout,$stderr]=$run([PHP_BINARY,$entry,'core','status','--path='.$root,'--config='.$root.'/inc/config.php','--json']);eq($code,2);$error=json_decode($stdout,true,512,JSON_THROW_ON_ERROR);eq($error['error']['code'],'usage');eq(is_file($sentinel),false);
 });
+test('CLI accepts an explicit site nested inside another MyBB root and still rejects ambiguous discovery',function()use($tmp){
+ $outer=$tmp.'/cli-nested-site';$inner=$outer.'/archive/forum';foreach([$outer,$inner] as $site){mkdir($site.'/inc',0755,true);file_put_contents($site.'/inc/class_core.php','$version = "1.8.41";');file_put_contents($site.'/global.php','<?php');file_put_contents($site.'/inc/config.php','<?php');}
+ $entry=dirname(__DIR__).'/mybb-cli/bin/mybb';$run=static function(array $arguments,?string $directory=null)use($entry):array{$process=proc_open([PHP_BINARY,$entry,'core','status','--json',...$arguments],[0=>['pipe','r'],1=>['pipe','w'],2=>['pipe','w']],$pipes,$directory);if(!is_resource($process))throw new RuntimeException('Could not start nested-site check');fclose($pipes[0]);$stdout=stream_get_contents($pipes[1]);fclose($pipes[1]);fclose($pipes[2]);return [proc_close($process),json_decode($stdout,true,512,JSON_THROW_ON_ERROR)];};
+ foreach(['--path='.$inner,'--config='.$inner.'/inc/config.php'] as $argument){[$code,$result]=$run([$argument]);eq($code,0);eq($result['site_root'],realpath($inner));}
+ [$code,$result]=$run([],$inner);eq($code,1);eq(str_contains($result['error']['message'],'Multiple MyBB roots found'),true);
+});
 test('CLI table output is column-aligned and strips terminal controls from values',function(){
  $table=MyBB\Tooling\TextTable::render(['status'=>'ok','path'=>"/tmp/forum\x1b[31m|root",'nested'=>['count'=>2]]);
  if(!str_starts_with($table,"+--------+"))throw new RuntimeException('CLI table output does not use a column grid.');
