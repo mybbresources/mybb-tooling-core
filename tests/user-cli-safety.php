@@ -11,12 +11,15 @@ file_put_contents($site.'/global.php', <<<'PHP'
 <?php
 class UserCliFixturePlugins { public function run_hooks(string $name): void { file_put_contents(__DIR__.'/hook-called.txt', $name); } }
 class UserCliFixtureDatabase { public function delete_query(string $table, string $where): void { file_put_contents(__DIR__.'/sessions-revoked.txt', $table.' '.$where); } }
-$GLOBALS['plugins'] = new UserCliFixturePlugins();
-$GLOBALS['db'] = new UserCliFixtureDatabase();
+// MyBB assigns these as plain script-scope variables and its functions read them as globals.
+$plugins = new UserCliFixturePlugins();
+$db = new UserCliFixtureDatabase();
+// A closed board renders an error page and exits before the runtime is ready.
+if (is_file(__DIR__.'/board-closed.txt')) { echo '<html>closed board</html>'; exit; }
 PHP);
 file_put_contents($site.'/inc/functions_user.php', <<<'PHP'
 <?php
-function get_user(int $uid): array { return $uid === 7 ? ['uid'=>7,'username'=>'fixture-user','email'=>'user@example.test'] : []; }
+function get_user(int $uid): array { global $db; if (!$db instanceof UserCliFixtureDatabase) throw new Error('MyBB database global is missing'); return $uid === 7 ? ['uid'=>7,'username'=>'fixture-user','email'=>'user@example.test'] : []; }
 PHP);
 file_put_contents($site.'/inc/datahandlers/user.php', <<<'PHP'
 <?php
@@ -59,5 +62,10 @@ try {
     $result=json_decode($stdout,true,512,JSON_THROW_ON_ERROR);
     if(($result['status']??null)!=='password_reset'||($result['uid']??null)!==7||($result['active_sessions_revoked']??null)!==true)throw new RuntimeException('Password reset did not report target and session revocation.');
     if(!is_file($site.'/password-updated.txt')||!is_file($site.'/sessions-revoked.txt')||file_get_contents($site.'/sessions-revoked.txt')!=="sessions uid='7'")throw new RuntimeException('MyBB datahandler update or session invalidation was not invoked.');
+    foreach(['password-updated.txt','sessions-revoked.txt'] as $marker)unlink($site.'/'.$marker);
+    file_put_contents($site.'/board-closed.txt','1');
+    [$code,$stdout,$stderr]=$run([PHP_BINARY,$entry,'user','password-reset','7','--path='.$site,'--password-file='.$passwordPath,'--yes','--json']);
+    if($code!==1||$stderr!==''||(json_decode($stdout,true)['error']['code']??null)!=='mybb_runtime_exited')throw new RuntimeException('An early MyBB exit must be a clean nonzero JSON error, not success: exit '.$code.' '.$stdout.$stderr);
+    if(is_file($site.'/password-updated.txt'))throw new RuntimeException('Password changed although MyBB ended the request.');
     fwrite(STDOUT,"CLI user password reset requires confirmation and protected input, uses MyBB's datahandler, and revokes sessions.\n");
 } finally { $remove($temp); }
