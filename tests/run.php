@@ -151,6 +151,9 @@ test('inventory reports every plugin file of a package so an active second plugi
  eq(array_column(MyBB\Tooling\PluginInventory::inspect($root,$ledger)['plugins'],'active','file'),['alpha_part.php'=>false,'beta_part.php'=>true]);
  throws(fn()=>(new PackageManager($root,$state,[]))->remove('two-part'),'active in MyBB');eq(is_file($root.'/inc/plugins/beta_part.php'),true);
 });
+test('caret ranges on zero versions only fix the stated components',function(){
+ foreach([['0.4.0','^0',true],['1.0.0','^0',false],['0.0.9','^0.0',true],['0.1.0','^0.0',false],['0.0.3','^0.0.3',true],['0.0.4','^0.0.3',false],['0.2.9','^0.2',true],['0.3.0','^0.2',false]] as [$version,$range,$expected])if(MyBB\Tooling\Compatibility::satisfies($version,$range)!==$expected)throw new RuntimeException($version.' against '.$range);
+});
 test('CLI table output is column-aligned and strips terminal controls from values',function(){
  $table=MyBB\Tooling\TextTable::render(['status'=>'ok','path'=>"/tmp/forum\x1b[31m|root",'nested'=>['count'=>2]]);
  if(!str_starts_with($table,"+--------+"))throw new RuntimeException('CLI table output does not use a column grid.');
