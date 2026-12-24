@@ -128,6 +128,16 @@ test('CLI accepts an explicit site nested inside another MyBB root and still rej
  foreach(['--path='.$inner,'--config='.$inner.'/inc/config.php'] as $argument){[$code,$result]=$run([$argument]);eq($code,0);eq($result['site_root'],realpath($inner));}
  [$code,$result]=$run([],$inner);eq($code,1);eq(str_contains($result['error']['message'],'Multiple MyBB roots found'),true);
 });
+test('installer rejects unknown, valueless, and valued flag options before doing any work',function()use($tmp){
+ $base=$tmp.'/installer-options';mkdir($base);$entry=dirname(__DIR__).'/mybb-installer-cli/bin/mybb-install';
+ $run=static function(array $arguments)use($entry,$base):array{$process=proc_open([PHP_BINARY,$entry,...$arguments,'--json'],[0=>['pipe','r'],1=>['pipe','w'],2=>['pipe','w']],$pipes,$base);if(!is_resource($process))throw new RuntimeException('Could not start installer option check');fclose($pipes[0]);$stdout=stream_get_contents($pipes[1]);fclose($pipes[1]);fclose($pipes[2]);return [proc_close($process),$stdout];};
+ foreach([['Unknown option --dryrun',['check',$base.'/site','--dryrun']],['--path needs a value',['check','--path',$base.'/site']],['--yes does not take a value',['check',$base.'/site','--yes=no']]] as [$message,$arguments]){[$code,$stdout]=$run($arguments);eq($code,2);$error=json_decode($stdout,true,512,JSON_THROW_ON_ERROR)['error'];eq($error['code'],'usage');eq(str_contains($error['message'],$message),true);}
+ [$code,$stdout]=$run(['install','--help']);eq($code,0);eq(str_starts_with($stdout,'Usage: mybb-install'),true);
+});
+test('CLI reports unknown options as JSON when JSON output was requested',function(){
+ $process=proc_open([PHP_BINARY,dirname(__DIR__).'/mybb-cli/bin/mybb','core','status','--json','--bogus'],[0=>['pipe','r'],1=>['pipe','w'],2=>['pipe','w']],$pipes);if(!is_resource($process))throw new RuntimeException('Could not start CLI option check');
+ fclose($pipes[0]);$stdout=stream_get_contents($pipes[1]);fclose($pipes[1]);fclose($pipes[2]);eq(proc_close($process),2);eq(json_decode($stdout,true)['error']['code']??null,'usage');
+});
 test('CLI table output is column-aligned and strips terminal controls from values',function(){
  $table=MyBB\Tooling\TextTable::render(['status'=>'ok','path'=>"/tmp/forum\x1b[31m|root",'nested'=>['count'=>2]]);
  if(!str_starts_with($table,"+--------+"))throw new RuntimeException('CLI table output does not use a column grid.');
