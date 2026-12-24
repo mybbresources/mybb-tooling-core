@@ -39,7 +39,7 @@ final class DatabaseTools
         }
         @chmod($temp, 0600);
         try {
-            $this->write($stream, "-- MyBB database backup\n-- Created: " . gmdate(DATE_ATOM) . "\nSET NAMES utf8mb4;\nSET FOREIGN_KEY_CHECKS=0;\n\n");
+            $this->write($stream, "-- MyBB database backup\n-- Created: " . gmdate(DATE_ATOM) . "\nSET NAMES utf8mb4;\nSET SQL_MODE='NO_AUTO_VALUE_ON_ZERO';\nSET FOREIGN_KEY_CHECKS=0;\n\n");
             foreach ($this->mybbTables($db, $prefix) as $table) {
                 $quoted = '`' . str_replace('`', '``', $table) . '`';
                 $create = $db->query('SHOW CREATE TABLE ' . $quoted)->fetch_row();
@@ -50,10 +50,7 @@ final class DatabaseTools
                 $columns = implode(', ', array_map(static fn($field): string => '`' . str_replace('`', '``', $field->name) . '`', $fields));
                 while ($record = $data->fetch_row()) {
                     $values = array_map(static function ($value, $field) use ($db): string {
-                        if ($value === null) return 'NULL';
-                        $binaryTypes = [MYSQLI_TYPE_TINY_BLOB, MYSQLI_TYPE_MEDIUM_BLOB, MYSQLI_TYPE_LONG_BLOB, MYSQLI_TYPE_BLOB, MYSQLI_TYPE_BIT];
-                        if (in_array($field->type, $binaryTypes, true)) return "X'" . bin2hex((string)$value) . "'";
-                        return "'" . $db->real_escape_string((string)$value) . "'";
+                        return self::sqlLiteral($value === null ? null : (string)$value, $field, $db->real_escape_string(...));
                     }, $record, $fields);
                     $this->write($stream, 'INSERT INTO ' . $quoted . ' (' . $columns . ') VALUES (' . implode(', ', $values) . ");\n");
                 }
@@ -77,6 +74,19 @@ final class DatabaseTools
         } finally {
             $db->close();
         }
+    }
+
+    /**
+     * TEXT columns share the blob type codes, and a hex literal skips character set conversion.
+     * Only values from binary columns (character set 63) may therefore be written as hex.
+     */
+    public static function sqlLiteral(?string $value, object $field, callable $escape): string
+    {
+        if ($value === null) return 'NULL';
+        if ($field->type === MYSQLI_TYPE_BIT) return ctype_digit($value) ? $value : throw new RuntimeException('Unexpected BIT value in the database.');
+        $stringTypes = [MYSQLI_TYPE_TINY_BLOB, MYSQLI_TYPE_MEDIUM_BLOB, MYSQLI_TYPE_LONG_BLOB, MYSQLI_TYPE_BLOB, MYSQLI_TYPE_VAR_STRING, MYSQLI_TYPE_STRING];
+        if ($field->charsetnr === 63 && in_array($field->type, $stringTypes, true)) return "X'" . bin2hex($value) . "'";
+        return "'" . $escape($value) . "'";
     }
 
     /** Validate the destination without loading credentials or opening a database connection. */

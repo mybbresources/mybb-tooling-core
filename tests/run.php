@@ -138,6 +138,11 @@ test('CLI reports unknown options as JSON when JSON output was requested',functi
  $process=proc_open([PHP_BINARY,dirname(__DIR__).'/mybb-cli/bin/mybb','core','status','--json','--bogus'],[0=>['pipe','r'],1=>['pipe','w'],2=>['pipe','w']],$pipes);if(!is_resource($process))throw new RuntimeException('Could not start CLI option check');
  fclose($pipes[0]);$stdout=stream_get_contents($pipes[1]);fclose($pipes[1]);fclose($pipes[2]);eq(proc_close($process),2);eq(json_decode($stdout,true)['error']['code']??null,'usage');
 });
+test('database backups keep text in its column character set and binary values as hex',function(){
+ $literal=static fn(?string $value,int $type,int $charset):string=>MyBB\Tooling\DatabaseTools::sqlLiteral($value,(object)['type'=>$type,'charsetnr'=>$charset],'addslashes');
+ eq($literal('café',MYSQLI_TYPE_BLOB,45),"'café'");eq($literal("\0\xff'",MYSQLI_TYPE_BLOB,63),"X'00ff27'");eq($literal("\x7f\0\0\x01",MYSQLI_TYPE_VAR_STRING,63),"X'7f000001'");
+ eq($literal('10',MYSQLI_TYPE_BIT,63),'10');eq($literal('1.50',MYSQLI_TYPE_NEWDECIMAL,63),"'1.50'");eq($literal(null,MYSQLI_TYPE_BLOB,63),'NULL');
+});
 test('CLI table output is column-aligned and strips terminal controls from values',function(){
  $table=MyBB\Tooling\TextTable::render(['status'=>'ok','path'=>"/tmp/forum\x1b[31m|root",'nested'=>['count'=>2]]);
  if(!str_starts_with($table,"+--------+"))throw new RuntimeException('CLI table output does not use a column grid.');
