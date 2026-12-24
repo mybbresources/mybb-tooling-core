@@ -23,8 +23,8 @@ final class Manifest
         foreach (['source','requirements','package','files','uninstall'] as $key) if (!is_array($m[$key])) throw new RuntimeException("Manifest {$key} must be an object or array");
         if (!in_array($m['schema_version'], [1,2], true)) throw new RuntimeException('Unsupported manifest schema version');
         foreach (['slug','name','version','description','license'] as $key) if (!is_string($m[$key]) || trim($m[$key])==='') throw new RuntimeException("Manifest {$key} must be a non-empty string");
-        if (!preg_match('/^[a-z0-9][a-z0-9-]{1,62}$/', $m['slug'])) throw new RuntimeException('Invalid plugin slug');
-        if (!preg_match('/^\d+\.\d+\.\d+(?:[-+][A-Za-z0-9.-]+)?$/', $m['version'])) throw new RuntimeException('Invalid semantic version');
+        if (!preg_match('/^[a-z0-9][a-z0-9-]{1,62}$/D', $m['slug'])) throw new RuntimeException('Invalid plugin slug');
+        if (!preg_match('/^\d+\.\d+\.\d+(?:[-+][A-Za-z0-9.-]+)?$/D', $m['version'])) throw new RuntimeException('Invalid semantic version');
         if (!is_array($m['authors']) || !array_is_list($m['authors']) || !$m['authors'] || !array_is_list($m['files']) || !$m['files']) throw new RuntimeException('Manifest authors and files must be non-empty lists');
         foreach ($m['authors'] as $author) if (!is_string($author) || trim($author)==='') throw new RuntimeException('Manifest authors must be non-empty strings');
         if (!is_string($m['source']['type']??null)) throw new RuntimeException('Manifest source type must be a string');
@@ -47,7 +47,7 @@ final class Manifest
         foreach (['url','sha256','size','signature','key_id'] as $key) if (!array_key_exists($key, $m['package'])) throw new RuntimeException("Package missing {$key}");
         if (!is_string($m['package']['url']) || !is_string($m['package']['sha256']) || !is_string($m['package']['signature']) || !is_string($m['package']['key_id']) || trim($m['package']['key_id'])==='') throw new RuntimeException('Package URL, digest, signature, and key ID must be strings');
         if (!filter_var($m['package']['url'],FILTER_VALIDATE_URL)||parse_url($m['package']['url'],PHP_URL_SCHEME)!=='https') throw new RuntimeException('Package URL must use HTTPS');
-        if (!preg_match('/^[a-f0-9]{64}$/', (string)$m['package']['sha256'])) throw new RuntimeException('Invalid package SHA-256');
+        if (!preg_match('/^[a-f0-9]{64}$/D', (string)$m['package']['sha256'])) throw new RuntimeException('Invalid package SHA-256');
         if (!is_int($m['package']['size']) || $m['package']['size'] < 1) throw new RuntimeException('Invalid package size');
         $sources = $destinations = [];
         foreach ($m['files'] as $file) {
