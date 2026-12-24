@@ -39,7 +39,7 @@ $packages=[
             ['mybb-plugin-repository/inc/plugins/mybbresources_repository.php','inc/plugins/mybbresources_repository.php','plugin'],
             ['mybb-plugin-repository/admin/modules/config/mybbresources_repository.php','admin/modules/config/mybbresources_repository.php','admin'],
         ],
-        'dependencies'=>['mybb-tooling-core'=>'>=0.1.0 <1.0.0'],
+        'dependencies'=>['mybb-tooling-core'=>'>=0.1.2 <1.0.0'],
     ],
 ];
 foreach(glob(dirname(__DIR__).'/src/*.php') as $path) $packages['core']['files'][]=['src/'.basename($path),'inc/plugins/mybb-tooling/src/'.basename($path),'other'];

@@ -31,7 +31,7 @@ test('legacy combined ownership needs explicit migration and keeps modified file
     eq(isset($ledger['mybb-toolchain']),false);eq(array_keys($ledger['mybb-cli']['files']),['inc/plugins/data/mybb-tooling/bin/mybb']);
     eq($ledger['mybb-cli']['migrated_from']['slug'],'mybb-toolchain');
     eq(file_get_contents($state.'/bin/mybb'),$contents['inc/plugins/data/mybb-tooling/bin/mybb']);
-    eq(\MyBB\Tooling\CoreRuntime::assertInstalled($root),'0.1.0');
+    eq(\MyBB\Tooling\CoreRuntime::assertInstalled($root),'0.1.2');
     $manager->install($dir.'/bundles/bootstrap.zip',$manifests['bootstrap']);$manager->install($dir.'/bundles/repository.zip',$manifests['repository']);
     coreBuild([PHP_BINARY,$state.'/bin/mybb','core','status','--path='.$root,'--json']);
     throws(fn()=>$manager->remove('mybb-tooling-core',true),'dependents');
