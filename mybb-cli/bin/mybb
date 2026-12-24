@@ -117,7 +117,7 @@ try {
     elseif($cmd==='plugin'&&in_array($p[0]??'', ['activate','deactivate'],true)) {
         if(empty($p[1])||isset($p[2]))throw new InvalidArgumentException('Usage: mybb plugin activate|deactivate SLUG_OR_CODENAME [--dry-run|--yes]');
         $identity=pluginIdentity($root,$state,$p[1]);$wantActive=$p[0]==='activate';$inventory=PluginInventory::inspect($root,is_file($state.'/installed.json')?(json_decode((string)file_get_contents($state.'/installed.json'),true,512,JSON_THROW_ON_ERROR)?:[]):[]);$current=null;
-        foreach($inventory['plugins'] as $entry)if(($identity['managed']&&$entry['slug']===$identity['slug'])||(!$identity['managed']&&$entry['file']===$identity['codename'].'.php')){$current=$entry['active'];break;}
+        foreach($inventory['plugins'] as $entry)if($entry['file']===$identity['codename'].'.php'){$current=$entry['active'];break;}
         $activationCacheMissing=PluginInventory::activationCacheIsMissing($root);
         if($current===null&&!$activationCacheMissing)throw new RuntimeException('Plugin activation state is unavailable because cache/plugins.php is not safely readable.');
         // cache/plugins.php is not MyBB's canonical activation store on default

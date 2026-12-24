@@ -143,6 +143,14 @@ test('database backups keep text in its column character set and binary values a
  eq($literal('café',MYSQLI_TYPE_BLOB,45),"'café'");eq($literal("\0\xff'",MYSQLI_TYPE_BLOB,63),"X'00ff27'");eq($literal("\x7f\0\0\x01",MYSQLI_TYPE_VAR_STRING,63),"X'7f000001'");
  eq($literal('10',MYSQLI_TYPE_BIT,63),'10');eq($literal('1.50',MYSQLI_TYPE_NEWDECIMAL,63),"'1.50'");eq($literal(null,MYSQLI_TYPE_BLOB,63),'NULL');
 });
+test('inventory reports every plugin file of a package so an active second plugin blocks removal',function()use($tmp){
+ $root=$tmp.'/multi-plugin-site';$state=$root.'/inc/plugins/data/mybb-tooling';mkdir($state,0755,true);mkdir($root.'/cache');foreach(['inc/config.php','global.php'] as $file)file_put_contents($root.'/'.$file,'<?php');file_put_contents($root.'/inc/class_core.php','<?php $version="1.8.41";');$files=[];
+ foreach(['alpha_part','beta_part'] as $name){$path='inc/plugins/'.$name.'.php';file_put_contents($root.'/'.$path,'<?php');$files[$path]=['sha256'=>hash_file('sha256',$root.'/'.$path),'role'=>'plugin'];}
+ file_put_contents($root.'/cache/plugins.php',"<?php\n\$plugins = array ('active' => array ('beta_part' => 'beta_part',),);\n");
+ $ledger=['two-part'=>['version'=>'1.0.0','active'=>false,'files'=>$files]];file_put_contents($state.'/installed.json',json_encode($ledger,JSON_THROW_ON_ERROR));
+ eq(array_column(MyBB\Tooling\PluginInventory::inspect($root,$ledger)['plugins'],'active','file'),['alpha_part.php'=>false,'beta_part.php'=>true]);
+ throws(fn()=>(new PackageManager($root,$state,[]))->remove('two-part'),'active in MyBB');eq(is_file($root.'/inc/plugins/beta_part.php'),true);
+});
 test('CLI table output is column-aligned and strips terminal controls from values',function(){
  $table=MyBB\Tooling\TextTable::render(['status'=>'ok','path'=>"/tmp/forum\x1b[31m|root",'nested'=>['count'=>2]]);
  if(!str_starts_with($table,"+--------+"))throw new RuntimeException('CLI table output does not use a column grid.');

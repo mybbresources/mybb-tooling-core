@@ -12,7 +12,6 @@ final class PluginInventory
         if ($root === false) throw new \RuntimeException('Cannot resolve MyBB site root.');
         $active = self::readActivePlugins($root . '/cache/plugins.php');
         $plugins = [];
-        $seen = [];
         foreach (glob($root . '/inc/plugins/*.php') ?: [] as $filePath) {
             if (is_link($filePath) || !is_file($filePath)) continue;
             $file = basename($filePath);
@@ -28,12 +27,10 @@ final class PluginInventory
                 }
             }
             $slug = $record['slug'] ?? $name;
-            if (isset($seen[$slug])) continue;
-            $seen[$slug] = true;
             $plugins[] = ['slug' => $slug, 'file' => $file, 'version' => $record['version'] ?? null,
                 'active' => $active === null ? null : in_array($name, $active, true), 'managed' => $record !== null];
         }
-        usort($plugins, static fn(array $a, array $b): int => strcmp($a['slug'], $b['slug']));
+        usort($plugins, static fn(array $a, array $b): int => strcmp($a['slug'], $b['slug']) ?: strcmp($a['file'], $b['file']));
         return ['plugins' => $plugins, 'activation_cache' => $active === null ? 'unavailable' : 'available'];
     }
 
