@@ -8,7 +8,7 @@ if(!is_resource($process))throw new RuntimeException('Cannot inspect public trac
 fclose($pipes[0]);$files=explode("\0",stream_get_contents($pipes[1]));$error=stream_get_contents($pipes[2]);fclose($pipes[1]);fclose($pipes[2]);
 if(proc_close($process)!==0)throw new RuntimeException('Public tree check requires its Git checkout.');
 $directories=['core-plugin','src','tools','tests','mybb-cli','mybb-installer-cli','mybb-plugin-repository','docs','examples','sample-sites','.github'];
-$rootFiles=['README.md','RELEASING.md','PLUGIN-MANIFEST.md','LICENSE','autoload.php','composer.json','.gitignore'];
+$rootFiles=['README.md','catalog-package.json','RELEASING.md','PLUGIN-MANIFEST.md','LICENSE','autoload.php','composer.json','.gitignore'];
 $count=0;
 foreach($files as $file){
  if($file==='')continue;$count++;

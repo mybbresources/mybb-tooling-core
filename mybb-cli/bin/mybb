@@ -21,8 +21,12 @@ function siteRoot(?string $path,?string $configPath=null): string {
         if($configReal===false||!is_file($configReal)||basename($configReal)!=='config.php'||basename(dirname($configReal))!=='inc')throw new RuntimeException('--config must point to a regular SITE/inc/config.php file.');
         $path=dirname(dirname($configReal));
     }
+    $explicit=$path!==null;
     if($path===null){for($p=__DIR__;$p!==dirname($p);$p=dirname($p))if(is_file($p.'/inc/config.php')&&is_file($p.'/global.php')){$path=$p;break;}$path??=getcwd();}
-    $real=realpath($path);if(!$real)throw new RuntimeException('Site path does not exist');$found=[];for($p=$real;$p!==dirname($p);$p=dirname($p))if(is_file($p.'/inc/config.php')&&is_file($p.'/global.php'))$found[]=$p;
+    $real=realpath($path);if(!$real)throw new RuntimeException('Site path does not exist');
+    // A path or config that names a root is explicit, even when that site is nested inside another one.
+    if($explicit&&is_file($real.'/inc/config.php')&&is_file($real.'/global.php'))return $real;
+    $found=[];for($p=$real;$p!==dirname($p);$p=dirname($p))if(is_file($p.'/inc/config.php')&&is_file($p.'/global.php'))$found[]=$p;
     if(count($found)!==1)throw new RuntimeException(count($found)?'Multiple MyBB roots found; supply --path or --config':'No MyBB root found; use --path or --config');return $found[0];
 }
 function pluginIdentity(string $root,string $state,string $identifier): array {
@@ -38,56 +42,48 @@ function pluginIdentity(string $root,string $state,string $identifier): array {
     return ['slug'=>null,'codename'=>$codename,'managed'=>false];
 }
 function assertManagedPluginInactiveForRemoval(string $root,string $state,string $slug): void {
-    // MyBB's bootstrap normally runs at script scope. This confirmed destructive
-    // path loads it from a helper, so bind its runtime symbols before including it.
-    global $cache,$db,$mybb,$plugins,$lang,$settings,$theme,$templates,$session,$user,$parser,$header;
+    global $cache;
     $ledgerPath=$state.'/installed.json';$ledger=is_file($ledgerPath)?json_decode((string)file_get_contents($ledgerPath),true,512,JSON_THROW_ON_ERROR):[];
     if(!is_array($ledger)||!is_array($ledger[$slug]??null))throw new RuntimeException('Invalid installed plugin ledger.');
     $record=$ledger[$slug];$codenames=[];
     foreach(($record['files']??[]) as $path=>$file)if(is_array($file)&&($file['role']??'')==='plugin'&&preg_match('#^inc/plugins/([A-Za-z0-9_]+)\.php$#',(string)$path,$match))$codenames[]=$match[1];
     if(!$codenames)return;
-    $originalDirectory=getcwd();
-    try{
-        if(!chdir($root))throw new RuntimeException('Cannot enter MyBB site before checking plugin activation.');
-        if(!defined('IN_MYBB'))define('IN_MYBB',1);
-        if(!defined('THIS_SCRIPT'))define('THIS_SCRIPT','mybb-cli');
-        ob_start();
-        try{require_once $root.'/global.php';$runtimeOutput=(string)ob_get_contents();}finally{ob_end_clean();}
-        if(trim($runtimeOutput)!=='')throw new RuntimeException('MyBB runtime emitted output; uninstall was not applied.');
-        if(!isset($cache)||!is_object($cache)||!method_exists($cache,'read'))throw new RuntimeException('MyBB activation state could not be checked; run plugin deactivate '.$slug.' --yes and retry.');
-        \MyBB\Tooling\PluginLifecycle::assertInactive($record,$cache,'run plugin deactivate '.$slug.' --yes before uninstalling.');
-    }finally{if(is_string($originalDirectory))@chdir($originalDirectory);}
+    if(!isset($cache)||!is_object($cache)||!method_exists($cache,'read'))throw new RuntimeException('MyBB activation state could not be checked; run plugin deactivate '.$slug.' --yes and retry.');
+    \MyBB\Tooling\PluginLifecycle::assertInactive($record,$cache,'run plugin deactivate '.$slug.' --yes before uninstalling.');
 }
 function protectedPassword(string $path,string $siteRoot): string {
     if($path===''||is_link($path))throw new RuntimeException('Password file must be a regular, non-symlink file.');$resolved=realpath($path);$root=realpath($siteRoot);if($resolved===false||$root===false||!is_file($resolved))throw new RuntimeException('Password file must be a readable regular file.');if(str_starts_with($resolved,rtrim($root,DIRECTORY_SEPARATOR).DIRECTORY_SEPARATOR))throw new RuntimeException('Password file must be stored outside the public MyBB site directory.');$before=@lstat($path);if(!is_array($before)||($before['mode']&0170000)!==0100000)throw new RuntimeException('Password file must be a regular file, not a symlink or special file.');$stream=@fopen($resolved,'rb');if($stream===false)throw new RuntimeException('Cannot read protected password file.');try{$opened=fstat($stream);if(!is_array($opened)||$opened['dev']!==$before['dev']||$opened['ino']!==$before['ino'])throw new RuntimeException('Password file changed while opening it.');if(($opened['mode']&0077)!==0||($opened['mode']&0400)===0)throw new RuntimeException('Password file permissions are too broad; use chmod 600.');$password=stream_get_contents($stream,4097);if(!is_string($password)||strlen($password)>4096)throw new RuntimeException('Password file is empty or exceeds the 4096-byte limit.');}finally{fclose($stream);}if(str_ends_with($password,"\r\n"))$password=substr($password,0,-2);elseif(str_ends_with($password,"\n"))$password=substr($password,0,-1);if($password===''||preg_match('/[\x00-\x1f\x7f]/',$password))throw new RuntimeException('Password file must contain one non-empty password line.');return $password;
 }
 function resetMyBBPassword(string $root,int $uid,string $password): array {
-    $originalDirectory=getcwd();
-    try {
-        if(!chdir($root))throw new RuntimeException('Cannot change to the MyBB site directory.');
-        if(!defined('IN_MYBB'))define('IN_MYBB',1);
-        if(!defined('THIS_SCRIPT'))define('THIS_SCRIPT','mybb-cli');
-        ob_start();
-        try{require_once $root.'/global.php';$runtimeOutput=(string)ob_get_contents();}finally{ob_end_clean();}
-        if(trim($runtimeOutput)!=='')throw new RuntimeException('MyBB runtime emitted output; password was not changed.');
-        if(!is_file($root.'/inc/functions_user.php')||!is_file($root.'/inc/datahandlers/user.php'))throw new RuntimeException('MyBB user-management APIs are unavailable.');
-        require_once $root.'/inc/functions_user.php';require_once $root.'/inc/datahandlers/user.php';
-        if(!function_exists('get_user')||!class_exists('UserDataHandler'))throw new RuntimeException('MyBB user-management APIs did not initialize.');
-        $user=get_user($uid);if(!is_array($user)||empty($user['uid']))throw new RuntimeException('No MyBB user exists with the requested ID.');
-        $handler=new UserDataHandler('update');$handler->set_data(['uid'=>$uid,'username'=>(string)($user['username']??''),'email'=>(string)($user['email']??''),'password'=>$password,'password2'=>$password]);
-        ob_start();try{$valid=$handler->validate_user();$validationOutput=(string)ob_get_contents();}finally{ob_end_clean();}
-        if(trim($validationOutput)!=='')throw new RuntimeException('MyBB password validation emitted output; password was not changed.');
-        if(!$valid)throw new RuntimeException('MyBB rejected the password under this forum’s configured password policy.');
-        global $db,$plugins;if(!isset($db)||!is_object($db)||!method_exists($db,'delete_query'))throw new RuntimeException('MyBB database session service is unavailable.');
-        ob_start();try{$saved=$handler->update_user();$db->delete_query('sessions',"uid='".$uid."'");if(isset($plugins)&&is_object($plugins)&&method_exists($plugins,'run_hooks'))$plugins->run_hooks('password_changed');$hookOutput=(string)ob_get_contents();}finally{ob_end_clean();}
-        if(!$saved)throw new RuntimeException('MyBB did not save the password update.');
-        return ['status'=>'password_reset','uid'=>$uid,'username'=>(string)$user['username'],'active_sessions_revoked'=>true,'password_value_returned'=>false,'plugin_output_suppressed'=>trim($hookOutput)!==''];
-    } finally {if(is_string($originalDirectory))@chdir($originalDirectory);}
+    global $db,$plugins;
+    if(!is_file($root.'/inc/functions_user.php')||!is_file($root.'/inc/datahandlers/user.php'))throw new RuntimeException('MyBB user-management APIs are unavailable.');
+    require_once $root.'/inc/functions_user.php';require_once $root.'/inc/datahandlers/user.php';
+    if(!function_exists('get_user')||!class_exists('UserDataHandler'))throw new RuntimeException('MyBB user-management APIs did not initialize.');
+    $user=get_user($uid);if(!is_array($user)||empty($user['uid']))throw new RuntimeException('No MyBB user exists with the requested ID.');
+    $handler=new UserDataHandler('update');$handler->set_data(['uid'=>$uid,'username'=>(string)($user['username']??''),'email'=>(string)($user['email']??''),'password'=>$password,'password2'=>$password]);
+    ob_start();try{$valid=$handler->validate_user();$validationOutput=(string)ob_get_contents();}finally{ob_end_clean();}
+    if(trim($validationOutput)!=='')throw new RuntimeException('MyBB password validation emitted output; password was not changed.');
+    if(!$valid)throw new RuntimeException('MyBB rejected the password under this forum’s configured password policy.');
+    if(!isset($db)||!is_object($db)||!method_exists($db,'delete_query'))throw new RuntimeException('MyBB database session service is unavailable.');
+    ob_start();try{$saved=$handler->update_user();$db->delete_query('sessions',"uid='".$uid."'");if(isset($plugins)&&is_object($plugins)&&method_exists($plugins,'run_hooks'))$plugins->run_hooks('password_changed');$hookOutput=(string)ob_get_contents();}finally{ob_end_clean();}
+    if(!$saved)throw new RuntimeException('MyBB did not save the password update.');
+    return ['status'=>'password_reset','uid'=>$uid,'username'=>(string)$user['username'],'active_sessions_revoked'=>true,'password_value_returned'=>false,'plugin_output_suppressed'=>trim($hookOutput)!==''];
+}
+/** global.php prints a page and exits when the board is closed or requires login; that must not look like success. */
+function guardMyBBExit(bool $json): void {
+    $GLOBALS['mybbCliExitGuard']=true;
+    register_shutdown_function(static function()use($json):void{
+        if(($GLOBALS['mybbCliExitGuard']??false)!==true)return;
+        while(ob_get_level()>0)ob_end_clean();
+        $message='MyBB ended the request before the operation finished. The board may be closed, require login, or block this address; check those settings and the current state before retrying.';
+        if($json)echo json_encode(['error'=>['code'=>'mybb_runtime_exited','message'=>$message,'retryable'=>false,'request_id'=>bin2hex(random_bytes(8))]],JSON_UNESCAPED_SLASHES)."\n";else fwrite(STDERR,'mybb_runtime_exited: '.$message."\n");
+        register_shutdown_function(static function():void{exit(EXIT_ERROR);});
+    });
 }
 function args(array $argv): array { $o=['json'=>false,'dry'=>false,'force'=>false,'yes'=>false];$p=[];foreach(array_slice($argv,1) as $a){if($a==='--json'||$a==='--format=json')$o['json']=true;elseif($a==='--format=table')$o['json']=false;elseif($a==='--dry-run')$o['dry']=true;elseif($a==='--force')$o['force']=true;elseif($a==='--yes')$o['yes']=true;elseif($a==='--migrate-toolchain')$o['migrate_legacy']=true;elseif(str_starts_with($a,'--path='))$o['path']=substr($a,7);elseif(str_starts_with($a,'--config='))$o['config']=substr($a,9);elseif(str_starts_with($a,'--catalog='))$o['catalog']=rtrim(substr($a,10),'/');elseif(str_starts_with($a,'--output='))$o['output']=substr($a,9);elseif(str_starts_with($a,'--journal='))$o['journal']=substr($a,10);elseif(str_starts_with($a,'--password-file='))$o['password_file']=substr($a,16);elseif(str_starts_with($a,'--'))throw new InvalidArgumentException('Unknown option '.$a);else $p[]=$a;}return [$p,$o]; }
 try {
-    if(in_array('--help',$argv,true)||in_array('-h',$argv,true)){fwrite(STDOUT,"Usage: mybb COMMAND [ARGS] [--path=SITE|--config=SITE/inc/config.php] [--format=table|json]\nCommands: core status|check|recover-migration, plugin list|search|info|install|update|remove|activate|deactivate, user password-reset UID --password-file=PATH --yes, cache clear, config validate, db check, db backup --output=PATH [--dry-run]\n");exit(0);}[$p,$o]=args($argv); $cmd=array_shift($p)??'help';if(($o['migrate_legacy']??false)&&!($cmd==='plugin'&&in_array($p[0]??'', ['install','update'],true)))throw new InvalidArgumentException('--migrate-toolchain applies only to installing the separate core package.');if($cmd==='help'){fwrite(STDOUT,"Usage: mybb COMMAND [ARGS] [--path=SITE|--config=SITE/inc/config.php] [--format=table|json]\nCommands: core status|check|recover-migration, plugin list|search|info|install|update|remove|activate|deactivate, user password-reset UID --password-file=PATH --yes, cache clear, config validate, db check, db backup --output=PATH [--dry-run]\n");exit(0);} $root=siteRoot($o['path']??null,$o['config']??null);$installedBinary=realpath($root.'/inc/plugins/data/mybb-tooling/bin/mybb');if($installedBinary!==false&&realpath(__FILE__)===$installedBinary){if(!class_exists('MyBB\\Tooling\\CoreRuntime'))throw new RuntimeException('Install or update the separate MyBB Tooling Core package first.');\MyBB\Tooling\CoreRuntime::assertInstalled($root,MYBB_CLI_CORE_REQUIREMENT);} $state=$root.'/inc/plugins/data/mybb-tooling'; $keyFile=$root.'/inc/plugins/mybb-tooling/config/trusted-keys.json';if(!is_file($keyFile))$keyFile=dirname(__DIR__).'/config/trusted-keys.json';$keys=json_decode((string)@file_get_contents($keyFile),true)?:[];
-    $pm=new PackageManager($root,$state,$keys);
+    if(in_array('--help',$argv,true)||in_array('-h',$argv,true)){fwrite(STDOUT,"Usage: mybb COMMAND [ARGS] [--path=SITE|--config=SITE/inc/config.php] [--format=table|json]\nCommands: core status|check|recover-migration, plugin list|search|info|install|update|remove|activate|deactivate, user password-reset UID --password-file=PATH --yes, cache clear, config validate, db check, db backup --output=PATH [--dry-run]\n");exit(0);}$o=['json'=>in_array('--json',$argv,true)||in_array('--format=json',$argv,true)];[$p,$o]=args($argv); $cmd=array_shift($p)??'help';if(($o['migrate_legacy']??false)&&!($cmd==='plugin'&&in_array($p[0]??'', ['install','update'],true)))throw new InvalidArgumentException('--migrate-toolchain applies only to installing the separate core package.');if($cmd==='help'){fwrite(STDOUT,"Usage: mybb COMMAND [ARGS] [--path=SITE|--config=SITE/inc/config.php] [--format=table|json]\nCommands: core status|check|recover-migration, plugin list|search|info|install|update|remove|activate|deactivate, user password-reset UID --password-file=PATH --yes, cache clear, config validate, db check, db backup --output=PATH [--dry-run]\n");exit(0);} $root=siteRoot($o['path']??null,$o['config']??null);$installedBinary=realpath($root.'/inc/plugins/data/mybb-tooling/bin/mybb');if($installedBinary!==false&&realpath(__FILE__)===$installedBinary){if(!class_exists('MyBB\\Tooling\\CoreRuntime'))throw new RuntimeException('Install or update the separate MyBB Tooling Core package first.');\MyBB\Tooling\CoreRuntime::assertInstalled($root,MYBB_CLI_CORE_REQUIREMENT);} $state=$root.'/inc/plugins/data/mybb-tooling'; $keyFile=$root.'/inc/plugins/mybb-tooling/config/trusted-keys.json';if(!is_file($keyFile))$keyFile=dirname(__DIR__).'/config/trusted-keys.json';$keys=json_decode((string)@file_get_contents($keyFile),true)?:[];
+    $pm=new PackageManager($root,$state,$keys);$runtimeOperation=null;
     if($cmd==='core'&&($p[0]??'')==='recover-migration'){
         if(empty($o['journal']))throw new InvalidArgumentException('Use core recover-migration --journal=TRANSACTION/core-migration.json [--dry-run|--yes].');
         $preview=$pm->recoverLegacyMigration($o['journal'],true);
@@ -117,11 +113,11 @@ try {
             else $result=$pm->install($zip,$manifest,$o['force'],false,(bool)($o['migrate_legacy']??false));
         } finally {if($temporaryZip!==null)@unlink($temporaryZip);}
     }
-    elseif($cmd==='plugin'&&($p[0]??'')==='remove') { if(empty($p[1])) throw new InvalidArgumentException('Usage: plugin remove SLUG [--yes]'); $plan=$pm->remove($p[1],$o['force'],true); if($o['dry']||!$o['yes'])$result=['status'=>$o['dry']?'dry_run':'confirmation_required','confirmation_required'=>true,'files_to_remove'=>$plan['removed'],'modified_files_to_preserve'=>$plan['preserved'],'missing_files'=>$plan['missing'],'plugin_data'=>'preserved','activation_check'=>'MyBB runtime activation will be checked again before confirmed removal','next_command'=>'mybb plugin remove '.$p[1].' --yes']; else {assertManagedPluginInactiveForRemoval($root,$state,$p[1]);$result=$pm->remove($p[1],$o['force'],false);} }
+    elseif($cmd==='plugin'&&($p[0]??'')==='remove') { if(empty($p[1])) throw new InvalidArgumentException('Usage: plugin remove SLUG [--yes]'); $plan=$pm->remove($p[1],$o['force'],true); if($o['dry']||!$o['yes'])$result=['status'=>$o['dry']?'dry_run':'confirmation_required','confirmation_required'=>true,'files_to_remove'=>$plan['removed'],'modified_files_to_preserve'=>$plan['preserved'],'missing_files'=>$plan['missing'],'plugin_data'=>'preserved','activation_check'=>'MyBB runtime activation will be checked again before confirmed removal','next_command'=>'mybb plugin remove '.$p[1].' --yes']; else $runtimeOperation=static function()use($root,$state,$p,$o,$pm):array{assertManagedPluginInactiveForRemoval($root,$state,$p[1]);return $pm->remove($p[1],$o['force'],false);}; }
     elseif($cmd==='plugin'&&in_array($p[0]??'', ['activate','deactivate'],true)) {
         if(empty($p[1])||isset($p[2]))throw new InvalidArgumentException('Usage: mybb plugin activate|deactivate SLUG_OR_CODENAME [--dry-run|--yes]');
         $identity=pluginIdentity($root,$state,$p[1]);$wantActive=$p[0]==='activate';$inventory=PluginInventory::inspect($root,is_file($state.'/installed.json')?(json_decode((string)file_get_contents($state.'/installed.json'),true,512,JSON_THROW_ON_ERROR)?:[]):[]);$current=null;
-        foreach($inventory['plugins'] as $entry)if(($identity['managed']&&$entry['slug']===$identity['slug'])||(!$identity['managed']&&$entry['file']===$identity['codename'].'.php')){$current=$entry['active'];break;}
+        foreach($inventory['plugins'] as $entry)if($entry['file']===$identity['codename'].'.php'){$current=$entry['active'];break;}
         $activationCacheMissing=PluginInventory::activationCacheIsMissing($root);
         if($current===null&&!$activationCacheMissing)throw new RuntimeException('Plugin activation state is unavailable because cache/plugins.php is not safely readable.');
         // cache/plugins.php is not MyBB's canonical activation store on default
@@ -129,25 +125,32 @@ try {
         // optional literal snapshot to skip a lifecycle operation. The runtime
         // below reads and updates MyBB's authoritative cache.
         if($o['dry']||!$o['yes'])$result=['status'=>$o['dry']?'dry_run':'confirmation_required','confirmation_required'=>true,'slug'=>$identity['slug']??$identity['codename'],'plugin_file'=>'inc/plugins/'.$identity['codename'].'.php','current_active'=>$current,'activation_cache_missing'=>$activationCacheMissing,'requested_state'=>$wantActive?'active':'inactive','callback_effects'=>'MyBB plugin callbacks may update database settings, templates, or plugin data.','managed'=>$identity['managed'],'next_command'=>'mybb plugin '.$p[0].' '.$p[1].' --yes'];
-        else{
-            $previousDirectory=getcwd();
-            try{
-                if(!defined('IN_MYBB'))define('IN_MYBB',1);if(!defined('THIS_SCRIPT'))define('THIS_SCRIPT','mybb-cli');
-                if(!chdir($root))throw new RuntimeException('Cannot change to the MyBB site directory.');
-                ob_start();try{require_once $root.'/global.php';$runtimeOutput=(string)ob_get_contents();}finally{ob_end_clean();}
-                if(!isset($db)||!is_object($db)||!isset($cache)||!is_object($cache)||!isset($plugins)||!is_object($plugins)||!isset($mybb)||!is_object($mybb))throw new RuntimeException('MyBB runtime did not initialize plugin, cache, database, and forum services.');
-                if(trim($runtimeOutput)!=='')throw new RuntimeException('MyBB runtime emitted output; plugin lifecycle change was not applied.');
-                $result=\MyBB\Tooling\PluginLifecycle::setState($root,$identity['codename'],$wantActive,$cache,$plugins);
-            }finally{if(is_string($previousDirectory)&&$previousDirectory!=='')@chdir($previousDirectory);}
+        else $runtimeOperation=static function()use($root,$identity,$wantActive,$pm):array{
+            global $cache,$db,$mybb,$plugins;
+            if(!isset($db)||!is_object($db)||!isset($cache)||!is_object($cache)||!isset($plugins)||!is_object($plugins)||!isset($mybb)||!is_object($mybb))throw new RuntimeException('MyBB runtime did not initialize plugin, cache, database, and forum services.');
+            $result=\MyBB\Tooling\PluginLifecycle::setState($root,$identity['codename'],$wantActive,$cache,$plugins);
             $result['slug']=$identity['slug']??$identity['codename'];$result['managed']=$identity['managed'];if($identity['managed'])$result['ledger']=$pm->setActivationState($identity['slug'],$wantActive);
-        }
+            return $result;
+        };
     }
     elseif($cmd==='cache'&&($p[0]??'')==='clear') { $dir=$root.'/cache'; if(!is_dir($dir)||is_link($dir)) throw new RuntimeException('Recognized cache directory is absent or unsafe'); $items=[]; foreach(new FilesystemIterator($dir,FilesystemIterator::SKIP_DOTS) as $f) if($f->isFile()&&!$f->isLink()&&preg_match('/^(cache_|datacache)/',$f->getFilename()))$items[]=$f->getPathname(); sort($items,SORT_STRING); if($o['dry'])$result=['would_remove'=>$items,'preserved'=>['plugins.php']]; else { foreach($items as $f)unlink($f); $result=['removed'=>array_map('basename',$items),'preserved'=>['plugins.php']]; } }
     elseif($cmd==='config'&&($p[0]??'')==='validate') $result=['config_file'=>realpath($root.'/inc/config.php'),'readable'=>is_readable($root.'/inc/config.php'),'note'=>'Database secrets are not loaded or displayed by this check'];
-    elseif($cmd==='user'&&($p[0]??'')==='password-reset') { if(count($p)!==2||!preg_match('/^[1-9][0-9]*$/',$p[1]))throw new InvalidArgumentException('Usage: mybb user password-reset UID [--password-file=PATH --yes]');$uid=(int)$p[1];if($uid<1)throw new InvalidArgumentException('User ID must be a positive integer.');if($o['dry']||!$o['yes'])$result=['status'=>$o['dry']?'dry_run':'confirmation_required','confirmation_required'=>true,'operation'=>'reset_user_password','uid'=>$uid,'changes'=>['replace MyBB password hash','rotate persistent login key','revoke active sessions'],'password_file_read'=>false,'next_step'=>'Review the target user ID. Apply with --yes --password-file=PATH; provide the password only through a protected owner-only file.'];else{if(empty($o['password_file']))throw new InvalidArgumentException('Usage: mybb user password-reset UID --password-file=PATH --yes');$password=protectedPassword($o['password_file'],$root);$result=resetMyBBPassword($root,$uid,$password);unset($password);}
+    elseif($cmd==='user'&&($p[0]??'')==='password-reset') { if(count($p)!==2||!preg_match('/^[1-9][0-9]*$/',$p[1]))throw new InvalidArgumentException('Usage: mybb user password-reset UID [--password-file=PATH --yes]');$uid=(int)$p[1];if($uid<1)throw new InvalidArgumentException('User ID must be a positive integer.');if($o['dry']||!$o['yes'])$result=['status'=>$o['dry']?'dry_run':'confirmation_required','confirmation_required'=>true,'operation'=>'reset_user_password','uid'=>$uid,'changes'=>['replace MyBB password hash','rotate persistent login key','revoke active sessions'],'password_file_read'=>false,'next_step'=>'Review the target user ID. Apply with --yes --password-file=PATH; provide the password only through a protected owner-only file.'];else{if(empty($o['password_file']))throw new InvalidArgumentException('Usage: mybb user password-reset UID --password-file=PATH --yes');$password=protectedPassword($o['password_file'],$root);$runtimeOperation=static fn():array=>resetMyBBPassword($root,$uid,$password);unset($password);}
     }
     elseif($cmd==='db'&&($p[0]??'')==='check') $result=(new DatabaseTools($root))->check();
     elseif($cmd==='db'&&($p[0]??'')==='backup') { $dbTools=new DatabaseTools($root);$result=$o['dry']?$dbTools->previewBackup((string)($o['output']??'')):$dbTools->backup((string)($o['output']??'')); }
     else throw new InvalidArgumentException('Commands: core status|check|recover-migration, plugin list|search|info|install|update|remove|activate|deactivate, user password-reset, cache clear, config validate, db check|backup');
+    if($runtimeOperation!==null){
+        // MyBB's bootstrap expects script scope: its functions read these variables as globals.
+        $mybbCliDirectory=getcwd();
+        try{
+            if(!chdir($root))throw new RuntimeException('Cannot change to the MyBB site directory.');
+            if(!defined('IN_MYBB'))define('IN_MYBB',1);if(!defined('THIS_SCRIPT'))define('THIS_SCRIPT','mybb-cli');
+            guardMyBBExit($o['json']);
+            ob_start();try{require_once $root.'/global.php';$runtimeOutput=(string)ob_get_contents();}finally{ob_end_clean();}
+            if(trim($runtimeOutput)!=='')throw new RuntimeException('MyBB runtime emitted output; the requested change was not applied.');
+            $result=$runtimeOperation();
+        }finally{$mybbCliExitGuard=false;if(is_string($mybbCliDirectory)&&$mybbCliDirectory!=='')@chdir($mybbCliDirectory);}
+    }
     if($cmd==='plugin'&&($p[0]??'')==='list'&&!$o['json']){echo "SLUG\tVERSION\tACTIVE\tMANAGED\tFILE\n";foreach($result['plugins'] as $plugin)echo $plugin['slug']."\t".($plugin['version']??'unknown')."\t".($plugin['active']===null?'unknown':($plugin['active']?'yes':'no'))."\t".($plugin['managed']?'yes':'no')."\t".$plugin['file']."\n";echo "activation_cache: ".$result['activation_cache']."\n";}else out($result,$o['json']);if($cmd==='core'&&($p[0]??'')==='check'){foreach($result as $key=>$value)if(is_bool($value)&&!$value)exit(EXIT_ERROR);}if(($result['status']??null)==='rollback_incomplete')exit(EXIT_ERROR);exit(EXIT_OK);
 } catch(InvalidArgumentException $e){$message=safeCliMessage($e->getMessage());if($o['json']??false)echo json_encode(['error'=>['code'=>'usage','message'=>$message,'retryable'=>false,'request_id'=>bin2hex(random_bytes(6))]],JSON_UNESCAPED_SLASHES)."\n";else fwrite(STDERR,$message."\n");exit(EXIT_USAGE);} catch(CatalogException $e){$message=safeCliMessage($e->getMessage());if($o['json']??false)echo json_encode(['error'=>['code'=>$e->errorCode,'message'=>$message,'retryable'=>$e->retryable,'request_id'=>$e->requestId??bin2hex(random_bytes(8))]],JSON_UNESCAPED_SLASHES)."\n";else fwrite(STDERR,$e->errorCode.': '.$message."\n");exit($e->retryable?EXIT_RETRYABLE:EXIT_ERROR);} catch(Throwable $e){$message=safeCliMessage($e->getMessage());$code=stableOperationError($e);if($o['json']??false)echo json_encode(['error'=>['code'=>$code,'message'=>$message,'retryable'=>false,'request_id'=>bin2hex(random_bytes(8))]],JSON_UNESCAPED_SLASHES)."\n";else fwrite(STDERR,$code.': '.$message."\n");exit(EXIT_ERROR);}

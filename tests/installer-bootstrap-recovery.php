@@ -245,3 +245,24 @@ test('installer resume preserves symlinked transaction data and can retry after 
     eq($journal['bootstrap_transactions'], []);
     eq(file_get_contents($outside . '/keep.txt'), 'outside');
 });
+
+test('installer rollback removes the staged copy left by an interrupted core file write', function () use ($tmp): void {
+    $target = $tmp . '/interrupted-core-copy-site';
+    mkdir($target . '/images', 0755, true);
+    file_put_contents($target . '/index.php', 'complete file');
+    file_put_contents($target . '/.mybb-install.part', 'partial');
+    $journal = ['schema_version' => 1, 'target' => realpath($target), 'status' => 'applying', 'directories' => ['images'], 'bootstrap_transactions' => [], 'files' => [
+        ['path' => 'index.php', 'sha256' => hash('sha256', 'complete file'), 'status' => 'applied', 'component' => 'mybb_core'],
+        ['path' => 'images/logo.png', 'sha256' => hash('sha256', 'partial and the rest'), 'status' => 'planned', 'component' => 'mybb_core'],
+    ]];
+    file_put_contents($target . '.mybb-install-transaction.json', json_encode($journal, JSON_THROW_ON_ERROR));
+    $process = proc_open([PHP_BINARY, dirname(__DIR__) . '/mybb-installer-cli/bin/mybb-install', 'recover', '--path=' . $target, '--rollback', '--json'], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+    if (!is_resource($process)) throw new RuntimeException('Could not start installer recovery');
+    fclose($pipes[0]);
+    $result = json_decode((string) stream_get_contents($pipes[1]), true, 512, JSON_THROW_ON_ERROR);
+    fclose($pipes[1]);
+    fclose($pipes[2]);
+    eq(proc_close($process), 0);
+    eq($result['status'], 'rolled_back');
+    eq(array_values(array_diff(scandir($target), ['.', '..'])), []);
+});

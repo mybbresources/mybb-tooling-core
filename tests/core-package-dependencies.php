@@ -7,7 +7,7 @@ function coreBuild(array $command): void {
     $out=stream_get_contents($pipes[1]);$error=stream_get_contents($pipes[2]);fclose($pipes[1]);fclose($pipes[2]);
     if(proc_close($process)!==0)throw new RuntimeException('Core package fixture failed: '.$out.$error);
 }
-function coreBundle(string $directory,string $version='0.1.0',?string $keyDirectory=null,?string $trust=null,string $keyId='core-test'): array {
+function coreBundle(string $directory,string $version='0.1.2',?string $keyDirectory=null,?string $trust=null,string $keyId='core-test'): array {
     $root=dirname(__DIR__);$keyDirectory??=$directory.'/keys';
     if(!is_dir($directory))mkdir($directory,0700,true);
     if(!is_file($keyDirectory.'/ed25519-private.key'))coreBuild([PHP_BINARY,$root.'/tools/catalog-keygen.php',$keyId,$keyDirectory]);
@@ -35,11 +35,11 @@ test('signed bootstrap installs one core, separate CLI and repository, with jour
     eq(isset($ledger['mybb-tooling-core']['files']['inc/plugins/data/mybb-tooling/bin/mybb']),false);
     eq($ledger['mybb-cli']['dependencies'],['mybb-tooling-core'=>'>=0.1.0 <1.0.0']);
     eq($writes[$state.'/installed.json'],hash_file('sha256',$state.'/installed.json'));
-    eq(\MyBB\Tooling\CoreRuntime::assertInstalled($root),'0.1.0');
+    eq(\MyBB\Tooling\CoreRuntime::assertInstalled($root),'0.1.2');
     // A PHAR/Composer runtime may already be loaded before MyBB includes its core descriptor.
     require $root.'/inc/plugins/mybb-tooling/autoload.php';
     require $root.'/inc/plugins/mybb-tooling/autoload.php';
-    eq(\MyBB\Tooling\CoreRuntime::assertInstalled($root),'0.1.0');
+    eq(\MyBB\Tooling\CoreRuntime::assertInstalled($root),'0.1.2');
     coreBuild([PHP_BINARY,$state.'/bin/mybb','core','status','--path='.$root,'--json']);
     throws(fn()=>$manager->remove('mybb-tooling-core',true,true),'dependents');
     throws(fn()=>\MyBB\Tooling\CoreRuntime::assertInstalled($root,'^0.2'),'incompatible');
